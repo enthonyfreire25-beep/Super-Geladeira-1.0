@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Super Geladeira</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<style>
+html, body { margin:0; padding:0; overflow:hidden; background:black; font-family: monospace; }
+canvas { display:block; image-rendering: pixelated; background:#5aa; }
+
+.menu-btn {
+  position:absolute;
+  left:50%;
+  transform:translateX(-50%);
+  width:200px;
+  padding:12px;
+  background:#222;
+  color:white;
+  border:3px solid white;
+  text-align:center;
+  font-size:18px;
+  cursor:pointer;
+}
+#btnStart { top:55%; }
+#btnCredits { top:65%; }
+#btnExit { top:75%; }
+
+#creditsBox {
+  display:none;
+  position:absolute;
+  top:40%;
+  left:50%;
+  transform:translateX(-50%);
+  color:white;
+  background:#000;
+  border:3px solid white;
+  padding:20px;
+  text-align:center;
+}
+
+/* Controles */
+.control {
+  position:absolute;
+  bottom:20px;
+  width:60px;
+  height:60px;
+  background:#222;
+  border:3px solid white;
+  color:white;
+  font-size:30px;
+  text-align:center;
+  line-height:60px;
+  border-radius:10px;
+  user-select:none;
+}
+#left { left:20px; }
+#right { left:100px; }
+#jump { right:20px; }
+#ice { right:100px; }
+</style>
+</head>
+<body>
+
+<canvas id="game"></canvas>
+
+<!-- Menu -->
+<div id="btnStart" class="menu-btn">COMEÇAR</div>
+<div id="btnCredits" class="menu-btn">CRÉDITOS</div>
+<div id="btnExit" class="menu-btn">SAIR</div>
+<div id="creditsBox">feito completamente pelo Endministrador</div>
+
+<!-- Controles -->
+<div id="left" class="control">◀</div>
+<div id="right" class="control">▶</div>
+<div id="jump" class="control">⬆</div>
+<div id="ice" class="control">❄</div>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+// Ajusta o tamanho da tela
+function resize() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+resize();
+window.addEventListener("resize", resize);
+
+// Estado do jogo
+let state="black";
+let timer=0;
+
+// Player
+let player = { x:100, y:300, w:32, h:48, vx:0, vy:0, life:3, onGround:false, doubleJump:true };
+
+// Projetéis
+let bullets = [];
+
+// Fase
+let scrollX = localStorage.getItem("checkpoint") ? parseInt(localStorage.getItem("checkpoint")) : 0;
+let obstacles=[], medkits=[], checkpoints=[];
+
+// Criar fase longa
+for(let i=500;i<15000;i+=400){
+  obstacles.push({x:i, y:360, w:40, h:40});
+  if(i%1200===0) checkpoints.push({x:i, hit:false});
+  if(i%900===0) medkits.push({x:i+200, y:320, used:false});
+}
+
+// Menu
+const btnStart=document.getElementById("btnStart");
+const btnCredits=document.getElementById("btnCredits");
+const btnExit=document.getElementById("btnExit");
+const creditsBox=document.getElementById("creditsBox");
+
+btnStart.onclick=()=>{ state="game"; btnStart.style.display=btnCredits.style.display=btnExit.style.display="none"; };
+btnCredits.onclick=()=>{ creditsBox.style.display = creditsBox.style.display==="block"?"none":"block"; };
+btnExit.onclick=()=>{ window.close(); };
+
+// Controles
+let keys={};
+document.getElementById("left").ontouchstart=()=>keys.left=true;
+document.getElementById("left").ontouchend=()=>keys.left=false;
+document.getElementById("right").ontouchstart=()=>keys.right=true;
+document.getElementById("right").ontouchend=()=>keys.right=false;
+document.getElementById("jump").ontouchstart=()=>{
+  if(player.onGround){ player.vy=-12; player.onGround=false; player.doubleJump=true; } 
+  else if(player.doubleJump){ player.vy=-12; player.doubleJump=false; }
+};
+document.getElementById("ice").ontouchstart=()=>{ bullets.push({x:player.x+player.w, y:player.y+20, vx:10}); };
+
+// Loop principal
+function loop(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  if(state==="black"){
+    ctx.fillStyle="black"; ctx.fillRect(0,0,canvas.width,canvas.height);
+    timer++;
+    if(timer>180) state="menu";
+  }
+  if(state==="menu") drawMenu();
+  if(state==="game"){ update(); drawGame(); }
+  requestAnimationFrame(loop);
+}
+loop();
+
+// Funções
+function update(){
+  player.vx=0;
+  if(keys.left) player.vx=-4;
+  if(keys.right) player.vx=4;
+
+  player.vy+=0.6;
+  player.x+=player.vx;
+  player.y+=player.vy;
+
+  if(player.y+player.h>=400){ player.y=400-player.h; player.vy=0; player.onGround=true; player.doubleJump=true; }
+
+  scrollX=player.x-200;
+
+  // Obstáculos
+  obstacles.forEach(o=>{
+    if(collide(player,o)){ player.life--; player.x-=50; if(player.life<=0){ player.life=3; player.x=scrollX=localStorage.getItem("checkpoint")||0; } }
+  });
+
+  // Kits
+  medkits.forEach(m=>{
+    if(!m.used && collide(player,{x:m.x,y:m.y,w:24,h:24})){ player.life=Math.min(3,player.life+1); m.used=true; }
+  });
+
+  // Checkpoints
+  checkpoints.forEach(c=>{
+    if(!c.hit && player.x>c.x){ c.hit=true; localStorage.setItem("checkpoint",c.x); alert("Checkpoint alcançado"); }
+  });
+
+  // Tiros
+  bullets.forEach((b,i)=>{
+    b.x+=b.vx;
+    obstacles.forEach(o=>{ if(collide(b,o)) bullets.splice(i,1); });
+    if(b.x>player.x+canvas.width) bullets.splice(i,1);
+  });
+}
+
+function drawGame(){
+  // Fundo
+  ctx.fillStyle="#5aa"; ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle="#eee"; ctx.fillRect(0,400,canvas.width,200);
+
+  // Obstáculos (mini pinheiros)
+  obstacles.forEach(o=>{
+    ctx.fillStyle="#5a3"; ctx.fillRect(o.x-scrollX+12,o.y+20,6,10); // tronco
+    ctx.fillStyle="#0a4"; ctx.fillRect(o.x-scrollX,o.y,30,20); // copa
+  });
+
+  // Medkits
+  medkits.forEach(m=>!m.used && drawRect(m.x-scrollX,m.y,24,24,"#f00"));
+
+  // Checkpoints
+  checkpoints.forEach(c=>drawFlag(c.x-scrollX,280,false));
+
+  // Player (Super Geladeira)
+  drawPlayer(player.x-scrollX,player.y);
+
+  // Bullets
+  bullets.forEach(b=>drawRect(b.x-scrollX,b.y,8,8,"#0ff"));
+
+  // Vida
+  ctx.fillStyle="white";
+  ctx.font="20px monospace";
+  ctx.fillText("VIDA: "+player.life,20,30);
+}
+
+function drawPlayer(x,y){
+  // Corpo geladeira
+  ctx.fillStyle="#e6e6e6"; ctx.fillRect(x,y,32,48);
+  // Freezer
+  ctx.fillStyle="#cfd8dc"; ctx.fillRect(x,y,32,14);
+  // Linha da porta
+  ctx.strokeStyle="#999"; ctx.beginPath(); ctx.moveTo(x,y+14); ctx.lineTo(x+32,y+14); ctx.stroke();
+  // Olhos
+  ctx.fillStyle="#000"; ctx.fillRect(x+10,y+26,4,4); ctx.fillRect(x+18,y+26,4,4);
+}
+
+function drawFlag(x,y,big){
+  ctx.fillStyle="#fff";
+  ctx.fillRect(x,y,big?40:20,big?120:60);
+  ctx.fillStyle="#f00";
+  ctx.fillRect(x,y,big?40:20,10);
+}
+
+function drawRect(x,y,w,h,color){ ctx.fillStyle=color; ctx.fillRect(x,y,w,h); }
+
+function collide(a,b){
+  return a.x<a.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a.h>b.y;
+}
+
+function drawMenu(){
+  ctx.fillStyle="#88c"; ctx.fillRect(0,0,canvas.width,canvas.height);
+  drawPlayer(100,300);
+  drawFlag(canvas.width-200,260,true);
+  ctx.fillStyle="white";
+  ctx.font="40px monospace";
+  ctx.fillText("SUPER GELADEIRA",canvas.width/2-200,100);
+}
+</script>
+</body>
+</html>
